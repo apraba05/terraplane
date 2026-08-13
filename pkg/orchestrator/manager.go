@@ -20,6 +20,7 @@ type Manager interface {
 // SchemaChecker verifies the database schema is migrated before serving traffic.
 type SchemaChecker interface {
 	RequireCurrentSchema(ctx context.Context) error
+	DeleteCompletedJobsBefore(ctx context.Context, cutoff time.Time) (int64, error)
 }
 
 type manager struct {
@@ -28,11 +29,19 @@ type manager struct {
 	server              webserver.Server
 	schema              SchemaChecker
 	sharedAuthToken     string
+	cleanupInterval     time.Duration
+	completedRetention  time.Duration
 }
 
 func (o *manager) Start(ctx context.Context) error {
 	if o.sharedAuthToken == "" {
 		return fmt.Errorf("SHARED_AUTH_TOKEN is not configured")
+	}
+	if o.cleanupInterval < 0 {
+		return fmt.Errorf("DATABASE_CLEANUP_INTERVAL must not be negative")
+	}
+	if o.completedRetention < 0 {
+		return fmt.Errorf("DATABASE_COMPLETED_JOB_RETENTION must not be negative")
 	}
 
 	if err := o.schema.RequireCurrentSchema(ctx); err != nil {
@@ -64,6 +73,26 @@ func (o *manager) Start(ctx context.Context) error {
 		return o.server.Shutdown(shutdownCtx)
 	})
 
+	if o.cleanupInterval > 0 && o.completedRetention > 0 {
+		group.Go(func() error {
+			ticker := time.NewTicker(o.cleanupInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return nil
+				case now := <-ticker.C:
+					deleted, err := o.schema.DeleteCompletedJobsBefore(ctx, now.Add(-o.completedRetention))
+					if err != nil {
+						o.logger.Error("Failed to clean completed database jobs", "error", err)
+						continue
+					}
+					o.logger.Debug("Cleaned completed database jobs", "deleted", deleted)
+				}
+			}
+		})
+	}
+
 	if err := group.Wait(); err != nil {
 		o.logger.Error(fmt.Sprintf("something went wrong, stopping orchestrator processes: %v", err))
 		return err
@@ -79,5 +108,7 @@ func NewManager(config *config.Config, logger log.Logger, server webserver.Serve
 		server:              server,
 		schema:              schema,
 		sharedAuthToken:     config.SharedAuthToken,
+		cleanupInterval:     config.DatabaseCleanupInterval,
+		completedRetention:  config.DatabaseCompletedJobRetention,
 	}
 }

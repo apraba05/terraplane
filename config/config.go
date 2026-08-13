@@ -28,6 +28,8 @@ type Config struct {
 	AgentDefaultTerraformVersion      string        `mapstructure:"AGENT_DEFAULT_TERRAFORM_VERSION"`
 	DatabaseDriver                    string        `mapstructure:"DATABASE_DRIVER"`
 	DatabaseURL                       string        `mapstructure:"DATABASE_URL"`
+	DatabaseCleanupInterval           time.Duration `mapstructure:"DATABASE_CLEANUP_INTERVAL"`
+	DatabaseCompletedJobRetention     time.Duration `mapstructure:"DATABASE_COMPLETED_JOB_RETENTION"`
 	SharedAuthToken                   string        `mapstructure:"SHARED_AUTH_TOKEN"`
 }
 
@@ -78,5 +80,7 @@ func init() {
 	viper.SetDefault("AGENT_DEFAULT_TERRAFORM_VERSION", "1.15.6")
 	viper.SetDefault("DATABASE_DRIVER", "postgres")
 	viper.SetDefault("DATABASE_URL", "")
+	viper.SetDefault("DATABASE_CLEANUP_INTERVAL", "1h")
+	viper.SetDefault("DATABASE_COMPLETED_JOB_RETENTION", "168h")
 	viper.SetDefault("SHARED_AUTH_TOKEN", "")
 }

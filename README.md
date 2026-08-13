@@ -31,6 +31,10 @@ Stacks live under environments in `terraplane.yaml` and route work to the right 
 
 **[Quickstart](https://terraplane.io/docs/quickstart)** is the path from zero to a PR plan. Everything else lives in the [docs](https://terraplane.io/docs) — configuration, deployment, local Make targets.
 
+### Database retention
+
+The orchestrator removes terminal (`succeeded` or `failed`) jobs after their last update is older than `DATABASE_COMPLETED_JOB_RETENTION` (default `168h`, seven days). It checks every `DATABASE_CLEANUP_INTERVAL` (default `1h`). Pending and running jobs are never removed by retention. Set either value to `0` to disable periodic cleanup; negative durations are rejected before the orchestrator starts.
+
 Helm:
 
 ```bash

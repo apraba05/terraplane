@@ -14,10 +14,17 @@ import (
 )
 
 type stubSchema struct {
-	err error
+	err     error
+	cleaned chan time.Time
 }
 
 func (s stubSchema) RequireCurrentSchema(context.Context) error { return s.err }
+func (s stubSchema) DeleteCompletedJobsBefore(_ context.Context, cutoff time.Time) (int64, error) {
+	if s.cleaned != nil {
+		s.cleaned <- cutoff
+	}
+	return 1, nil
+}
 
 type stubServer struct {
 	startErr    error
@@ -68,6 +75,25 @@ func TestStartSchemaCheckFailure(t *testing.T) {
 	require.Contains(t, err.Error(), "migrations pending")
 }
 
+func TestStartRejectsNegativeCleanupConfigurationBeforeSchemaCheck(t *testing.T) {
+	m := orchestrator.NewManager(
+		&config.Config{
+			SharedAuthToken:               "secret",
+			ServerShutdownTimer:           time.Second,
+			DatabaseCleanupInterval:       -time.Second,
+			DatabaseCompletedJobRetention: time.Hour,
+		},
+		log.Noop(),
+		&stubServer{},
+		stubSchema{err: errors.New("schema must not be reached")},
+	)
+
+	err := m.Start(context.Background())
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "DATABASE_CLEANUP_INTERVAL")
+	require.NotContains(t, err.Error(), "schema must not be reached")
+}
+
 func TestStartAndShutdownOnCancel(t *testing.T) {
 	started := make(chan struct{})
 	shutdown := make(chan struct{})
@@ -116,4 +142,32 @@ func TestStartPropagatesServerError(t *testing.T) {
 	err := m.Start(context.Background())
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "bind failed")
+}
+
+func TestStartPeriodicallyCleansTerminalJobsUntilCancelled(t *testing.T) {
+	cleaned := make(chan time.Time, 1)
+	m := orchestrator.NewManager(
+		&config.Config{
+			SharedAuthToken:               "secret",
+			ServerShutdownTimer:           time.Second,
+			DatabaseCleanupInterval:       time.Millisecond,
+			DatabaseCompletedJobRetention: 24 * time.Hour,
+		},
+		log.Noop(),
+		&stubServer{},
+		stubSchema{cleaned: cleaned},
+	)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- m.Start(ctx) }()
+
+	select {
+	case cutoff := <-cleaned:
+		require.WithinDuration(t, time.Now().Add(-24*time.Hour), cutoff, time.Second)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for database cleanup")
+	}
+	cancel()
+	require.NoError(t, <-done)
 }
