@@ -24,6 +24,8 @@ type Config struct {
 	AgentID                           string        `mapstructure:"AGENT_ID"`
 	AgentSCMSSHKeyPath                string        `mapstructure:"AGENT_SCM_SSH_KEY_PATH"`
 	AgentWorkDir                      string        `mapstructure:"AGENT_WORK_DIR"`
+	AgentWorkspaceRetentionAge        time.Duration `mapstructure:"AGENT_WORKSPACE_RETENTION_AGE"`
+	AgentWorkspaceCleanupInterval     time.Duration `mapstructure:"AGENT_WORKSPACE_CLEANUP_INTERVAL"`
 	AgentTerraformBinDir              string        `mapstructure:"AGENT_TERRAFORM_BIN_DIR"`
 	AgentDefaultTerraformVersion      string        `mapstructure:"AGENT_DEFAULT_TERRAFORM_VERSION"`
 	DatabaseDriver                    string        `mapstructure:"DATABASE_DRIVER"`
@@ -74,6 +76,8 @@ func init() {
 	viper.SetDefault("AGENT_ID", "")
 	viper.SetDefault("AGENT_SCM_SSH_KEY_PATH", "")
 	viper.SetDefault("AGENT_WORK_DIR", "")
+	viper.SetDefault("AGENT_WORKSPACE_RETENTION_AGE", "168h")
+	viper.SetDefault("AGENT_WORKSPACE_CLEANUP_INTERVAL", "1h")
 	viper.SetDefault("AGENT_TERRAFORM_BIN_DIR", "")
 	viper.SetDefault("AGENT_DEFAULT_TERRAFORM_VERSION", "1.15.6")
 	viper.SetDefault("DATABASE_DRIVER", "postgres")

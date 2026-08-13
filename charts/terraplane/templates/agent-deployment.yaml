@@ -65,6 +65,10 @@ spec:
               value: {{ $defaults.orchestratorURL | quote }}
             - name: AGENT_WORK_DIR
               value: {{ $workDir | quote }}
+            - name: AGENT_WORKSPACE_RETENTION_AGE
+              value: {{ $defaults.workspaceRetentionAge | quote }}
+            - name: AGENT_WORKSPACE_CLEANUP_INTERVAL
+              value: {{ $defaults.workspaceCleanupInterval | quote }}
             - name: AGENT_TERRAFORM_BIN_DIR
               value: {{ printf "%s/terraform" $workDir | quote }}
             {{- if $sshKey.secretName }}

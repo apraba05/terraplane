@@ -23,12 +23,14 @@ type Manager interface {
 }
 
 type manager struct {
-	logger           log.Logger
-	orchestratorURL  string
-	id               string
-	sharedAuthToken  string
-	workspaceManager workspace.Manager
-	terraformManager terraform.Manager
+	logger                   log.Logger
+	orchestratorURL          string
+	id                       string
+	sharedAuthToken          string
+	workspaceRetentionAge    time.Duration
+	workspaceCleanupInterval time.Duration
+	workspaceManager         workspace.Manager
+	terraformManager         terraform.Manager
 }
 
 func (o *manager) Start(ctx context.Context) error {
@@ -40,6 +42,15 @@ func (o *manager) Start(ctx context.Context) error {
 	if o.sharedAuthToken == "" {
 		o.logger.Error("Shared auth token is not set. Please set the SHARED_AUTH_TOKEN environment variable.")
 		return fmt.Errorf("shared auth token is not set")
+	}
+	if o.workspaceCleanupInterval < 0 {
+		return fmt.Errorf("workspace cleanup interval cannot be negative")
+	}
+	if o.workspaceCleanupInterval > 0 && o.workspaceRetentionAge <= 0 {
+		return fmt.Errorf("workspace retention age must be positive when cleanup is enabled")
+	}
+	if o.workspaceCleanupInterval > 0 {
+		go o.cleanupWorkspaces(ctx)
 	}
 
 	o.logger.Info("Starting agent...")
@@ -62,6 +73,21 @@ func (o *manager) Start(ctx context.Context) error {
 			o.logger.Info("Agent stopped")
 			return nil
 		case <-time.After(reconnectInterval):
+		}
+	}
+}
+
+func (o *manager) cleanupWorkspaces(ctx context.Context) {
+	ticker := time.NewTicker(o.workspaceCleanupInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := o.workspaceManager.CleanupInactiveWorkspaces(ctx, o.workspaceRetentionAge); err != nil && ctx.Err() == nil {
+				o.logger.Error("Failed to clean inactive workspaces", "error", err)
+			}
 		}
 	}
 }
@@ -117,11 +143,13 @@ func NewManager(
 	terraformManager terraform.Manager,
 ) Manager {
 	return &manager{
-		id:               config.AgentID,
-		orchestratorURL:  config.AgentOrchestratorURL,
-		logger:           logger,
-		sharedAuthToken:  config.SharedAuthToken,
-		workspaceManager: workspaceManager,
-		terraformManager: terraformManager,
+		id:                       config.AgentID,
+		orchestratorURL:          config.AgentOrchestratorURL,
+		logger:                   logger,
+		sharedAuthToken:          config.SharedAuthToken,
+		workspaceRetentionAge:    config.AgentWorkspaceRetentionAge,
+		workspaceCleanupInterval: config.AgentWorkspaceCleanupInterval,
+		workspaceManager:         workspaceManager,
+		terraformManager:         terraformManager,
 	}
 }

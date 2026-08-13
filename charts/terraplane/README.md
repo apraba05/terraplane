@@ -171,6 +171,8 @@ Image tags follow release semver (`ghcr.io/terraplane-org/terraplane:<version>`)
 | agentDefaults.extraVolumes | list | `[]` | Extra PodSpec volumes for all agents (concatenated with `agents[].extraVolumes`; pass-through) |
 | agentDefaults.extraVolumeMounts | list | `[]` | Extra volumeMounts for all agents (concatenated with `agents[].extraVolumeMounts`; after work/ssh) |
 | agentDefaults.workDir | string | `"/var/terraplane/work"` | Agent working directory (workspace + terraform bins) |
+| agentDefaults.workspaceRetentionAge | string | `"168h"` | Delete Terraplane workspace directories after this duration without activity |
+| agentDefaults.workspaceCleanupInterval | string | `"1h"` | Cleanup frequency; `0` disables periodic cleanup |
 | agentDefaults.resources | object | `{}` | Default pod resources for agents |
 | agentDefaults.sshKey.secretName | string | `""` | Existing Secret name containing the deploy key (required for private repos) |
 | agentDefaults.sshKey.secretKey | string | `"ssh-private-key"` | Key within the Secret |

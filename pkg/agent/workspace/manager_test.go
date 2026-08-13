@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -222,6 +223,44 @@ func (s *WorkspaceSuite) TestRemoveWorkspace() {
 	require.NoError(s.T(), os.MkdirAll(dir, 0o755))
 	require.NoError(s.T(), m.RemoveWorkspace(context.Background(), dir))
 	require.NoDirExists(s.T(), dir)
+}
+
+func (s *WorkspaceSuite) TestCleanupInactiveWorkspacesRejectsNonPositiveRetention() {
+	m := workspace.NewManagerWith(s.cfg(), log.Noop(), &fakeRunner{})
+	for _, maxAge := range []time.Duration{0, -time.Hour} {
+		err := m.CleanupInactiveWorkspaces(context.Background(), maxAge)
+		require.ErrorContains(s.T(), err, "retention age must be positive")
+	}
+}
+
+func (s *WorkspaceSuite) TestCleanupInactiveWorkspacesRemovesOnlyOldManagedDirectories() {
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	newer := now.Add(-time.Hour)
+	oldWorkspace := filepath.Join(s.workDir, "terraplane-workspace-acme-infra-old-stg")
+	newWorkspace := filepath.Join(s.workDir, "terraplane-workspace-acme-infra-new-stg")
+	unrelated := filepath.Join(s.workDir, "unrelated-old-directory")
+	for _, path := range []string{oldWorkspace, newWorkspace, unrelated} {
+		require.NoError(s.T(), os.MkdirAll(path, 0o755))
+	}
+	require.NoError(s.T(), os.Chtimes(oldWorkspace, old, old))
+	require.NoError(s.T(), os.Chtimes(newWorkspace, newer, newer))
+	require.NoError(s.T(), os.Chtimes(unrelated, old, old))
+
+	outside := filepath.Join(s.T().TempDir(), "outside")
+	require.NoError(s.T(), os.MkdirAll(outside, 0o755))
+	symlink := filepath.Join(s.workDir, "terraplane-workspace-symlink-old-stg")
+	require.NoError(s.T(), os.Symlink(outside, symlink))
+
+	m := workspace.NewManagerWith(s.cfg(), log.Noop(), &fakeRunner{})
+	require.NoError(s.T(), m.CleanupInactiveWorkspaces(context.Background(), 24*time.Hour))
+
+	require.NoDirExists(s.T(), oldWorkspace)
+	require.DirExists(s.T(), newWorkspace)
+	require.DirExists(s.T(), unrelated)
+	require.DirExists(s.T(), outside)
+	_, err := os.Lstat(symlink)
+	require.NoError(s.T(), err, "managed-name symlinks must not be followed or removed")
 }
 
 func (s *WorkspaceSuite) TestSSHKeyscanFailure() {

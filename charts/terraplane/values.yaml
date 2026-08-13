@@ -79,6 +79,10 @@ agentDefaults:
   extraVolumeMounts: []
   # -- Agent working directory (workspace + terraform bins)
   workDir: /var/terraplane/work
+  # -- Delete Terraplane workspace directories after this duration without activity
+  workspaceRetentionAge: 168h
+  # -- How often to remove inactive workspaces. Set to 0 to disable cleanup
+  workspaceCleanupInterval: 1h
   # -- Default pod resources for agents
   resources: {}
   sshKey:

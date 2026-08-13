@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/xyzjace/terraplane/config"
 	"github.com/xyzjace/terraplane/internal/process"
@@ -18,6 +20,7 @@ type Manager interface {
 	ProvisionWorkspace(ctx context.Context, repo string, revision string, stack string) (string, error)
 	FetchWorkspace(ctx context.Context, repo string, revision string, stack string) (string, error)
 	RemoveWorkspace(ctx context.Context, path string) error
+	CleanupInactiveWorkspaces(ctx context.Context, maxAge time.Duration) error
 }
 
 //go:generate mockgen -source=manager.go -destination=mock_workspace/mock_manager.go -package=mock_workspace
@@ -27,6 +30,8 @@ type manager struct {
 	sshKeyPath string
 	workDir    string
 	runner     process.Runner
+	mu         sync.Mutex
+	active     map[string]int
 }
 
 func NewManager(cfg *config.Config, logger log.Logger) Manager {
@@ -43,10 +48,14 @@ func NewManagerWith(cfg *config.Config, logger log.Logger, runner process.Runner
 		sshKeyPath: cfg.AgentSCMSSHKeyPath,
 		workDir:    cfg.AgentWorkDir,
 		runner:     runner,
+		active:     make(map[string]int),
 	}
 }
 
 func (m *manager) ProvisionWorkspace(ctx context.Context, repo string, revision string, stack string) (string, error) {
+	dirName := workspaceDirName(repo, revision, stack)
+	m.markActive(dirName)
+	defer m.markInactive(dirName)
 	if m.sshKeyPath == "" {
 		return "", fmt.Errorf("AGENT_SCM_SSH_KEY_PATH is not configured; SSH is required to clone private repositories")
 	}
@@ -71,11 +80,14 @@ func (m *manager) ProvisionWorkspace(ctx context.Context, repo string, revision 
 	}
 	defer func() { _ = root.Close() }()
 
-	dirName := workspaceDirName(repo, revision, stack)
 	repoDirPath := filepath.Join(m.workDir, dirName)
 
 	if info, err := root.Stat(dirName); err == nil {
 		if info.IsDir() && workspaceReady(repoDirPath) {
+			now := time.Now()
+			if err := root.Chtimes(dirName, now, now); err != nil {
+				m.logger.Warn("Failed to update workspace activity time", "path", repoDirPath, "error", err)
+			}
 			m.logger.Info(
 				"Using existing workspace",
 				"repo", repo,
@@ -122,6 +134,9 @@ func (m *manager) ProvisionWorkspace(ctx context.Context, repo string, revision 
 }
 
 func (m *manager) FetchWorkspace(ctx context.Context, repo string, revision string, stack string) (string, error) {
+	dirName := workspaceDirName(repo, revision, stack)
+	m.markActive(dirName)
+	defer m.markInactive(dirName)
 	if m.workDir == "" {
 		return "", fmt.Errorf("AGENT_WORK_DIR is not configured; a work directory is required to fetch workspaces")
 	}
@@ -132,7 +147,6 @@ func (m *manager) FetchWorkspace(ctx context.Context, repo string, revision stri
 	}
 	defer func() { _ = root.Close() }()
 
-	dirName := workspaceDirName(repo, revision, stack)
 	repoDirPath := filepath.Join(m.workDir, dirName)
 
 	info, err := root.Stat(dirName)
@@ -144,6 +158,9 @@ func (m *manager) FetchWorkspace(ctx context.Context, repo string, revision stri
 	}
 	if !workspaceReady(repoDirPath) {
 		return "", fmt.Errorf("workspace %q is not ready", repoDirPath)
+	}
+	if err := root.Chtimes(dirName, time.Now(), time.Now()); err != nil {
+		m.logger.Warn("Failed to update workspace activity time", "path", repoDirPath, "error", err)
 	}
 
 	return repoDirPath, nil
@@ -258,7 +275,7 @@ func (m *manager) pruneStaleWorkspaces(root *os.Root, repo, stack, keepDirName s
 			continue
 		}
 		name := entry.Name()
-		if name == keepDirName {
+		if name == keepDirName || m.isActive(name) {
 			continue
 		}
 		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, suffix) {
@@ -276,6 +293,87 @@ func scmHost(repo string) string {
 	// TODO: Implement this properly. It requires a feed of the host path from the orchestrator
 	_ = repo
 	return "github.com"
+}
+
+func (m *manager) markActive(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.active[name]++
+}
+
+func (m *manager) markInactive(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.active[name]--
+	if m.active[name] <= 0 {
+		delete(m.active, name)
+	}
+}
+
+func (m *manager) isActive(name string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.active[name] > 0
+}
+
+func (m *manager) CleanupInactiveWorkspaces(ctx context.Context, maxAge time.Duration) error {
+	if maxAge <= 0 {
+		return fmt.Errorf("workspace retention age must be positive")
+	}
+	if m.workDir == "" {
+		return fmt.Errorf("AGENT_WORK_DIR is not configured; a work directory is required to clean workspaces")
+	}
+
+	root, err := os.OpenRoot(m.workDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("failed to open work directory %q: %w", m.workDir, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	dir, err := root.Open(".")
+	if err != nil {
+		return fmt.Errorf("failed to open work directory for cleanup: %w", err)
+	}
+	defer func() { _ = dir.Close() }()
+
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return fmt.Errorf("failed to list workspaces for cleanup: %w", err)
+	}
+	cutoff := time.Now().Add(-maxAge)
+	var cleanupErrors []error
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "terraplane-workspace-") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("failed to inspect workspace %q: %w", entry.Name(), err))
+			continue
+		}
+		if !info.ModTime().Before(cutoff) {
+			continue
+		}
+		m.mu.Lock()
+		if m.active[entry.Name()] > 0 {
+			m.mu.Unlock()
+			continue
+		}
+		if err := root.RemoveAll(entry.Name()); err != nil {
+			m.mu.Unlock()
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("failed to remove inactive workspace %q: %w", entry.Name(), err))
+			continue
+		}
+		m.mu.Unlock()
+		m.logger.Info("Removed inactive workspace", "path", filepath.Join(m.workDir, entry.Name()))
+	}
+	return errors.Join(cleanupErrors...)
 }
 
 func (m *manager) RemoveWorkspace(ctx context.Context, path string) error {

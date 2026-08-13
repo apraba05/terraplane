@@ -12,6 +12,7 @@ package mock_workspace
 import (
 	context "context"
 	reflect "reflect"
+	time "time"
 
 	gomock "go.uber.org/mock/gomock"
 )
@@ -38,6 +39,20 @@ func NewMockManager(ctrl *gomock.Controller) *MockManager {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockManager) EXPECT() *MockManagerMockRecorder {
 	return m.recorder
+}
+
+// CleanupInactiveWorkspaces mocks base method.
+func (m *MockManager) CleanupInactiveWorkspaces(ctx context.Context, maxAge time.Duration) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CleanupInactiveWorkspaces", ctx, maxAge)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// CleanupInactiveWorkspaces indicates an expected call of CleanupInactiveWorkspaces.
+func (mr *MockManagerMockRecorder) CleanupInactiveWorkspaces(ctx, maxAge any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CleanupInactiveWorkspaces", reflect.TypeOf((*MockManager)(nil).CleanupInactiveWorkspaces), ctx, maxAge)
 }
 
 // FetchWorkspace mocks base method.
