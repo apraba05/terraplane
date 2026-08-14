@@ -56,18 +56,18 @@ func (mr *MockManagerMockRecorder) FetchWorkspace(ctx, repo, revision, stack any
 }
 
 // ProvisionWorkspace mocks base method.
-func (m *MockManager) ProvisionWorkspace(ctx context.Context, repo, revision, stack string) (string, error) {
+func (m *MockManager) ProvisionWorkspace(ctx context.Context, repo, cloneURL, revision, stack string) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ProvisionWorkspace", ctx, repo, revision, stack)
+	ret := m.ctrl.Call(m, "ProvisionWorkspace", ctx, repo, cloneURL, revision, stack)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ProvisionWorkspace indicates an expected call of ProvisionWorkspace.
-func (mr *MockManagerMockRecorder) ProvisionWorkspace(ctx, repo, revision, stack any) *gomock.Call {
+func (mr *MockManagerMockRecorder) ProvisionWorkspace(ctx, repo, cloneURL, revision, stack any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProvisionWorkspace", reflect.TypeOf((*MockManager)(nil).ProvisionWorkspace), ctx, repo, revision, stack)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ProvisionWorkspace", reflect.TypeOf((*MockManager)(nil).ProvisionWorkspace), ctx, repo, cloneURL, revision, stack)
 }
 
 // RemoveWorkspace mocks base method.

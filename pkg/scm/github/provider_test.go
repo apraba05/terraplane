@@ -145,6 +145,7 @@ func (s *ProviderSuite) TestIssueCommentHappyPath() {
 	require.Equal(s.T(), "terraplane plan -s stg", got[0].FullCommand)
 	require.Equal(s.T(), "jace", got[0].TriggeringUser)
 	require.Equal(s.T(), "abc123", got[0].CommitSHA)
+	require.Equal(s.T(), "git@github.example:acme/infra.git", got[0].RepositoryCloneURL)
 }
 
 func (s *ProviderSuite) TestGetFileDelegatesToClient() {

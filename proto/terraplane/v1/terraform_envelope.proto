@@ -23,6 +23,7 @@ message PlanCommand {
   string plan_flags = 4;
   string stack_name = 5;
   string dir = 6;
+  string repository_clone_url = 7;
 }
 message Ack {
   string message = 1;
@@ -38,6 +39,7 @@ message ApplyCommand {
   string commit_hash = 3;
   string stack_name = 4;
   string dir = 5;
+  string repository_clone_url = 6;
 } 
 message ApplyResult {
   bool success = 1;

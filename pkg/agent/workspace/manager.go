@@ -5,9 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/xyzjace/terraplane/config"
 	"github.com/xyzjace/terraplane/internal/process"
@@ -15,7 +19,7 @@ import (
 )
 
 type Manager interface {
-	ProvisionWorkspace(ctx context.Context, repo string, revision string, stack string) (string, error)
+	ProvisionWorkspace(ctx context.Context, repo string, cloneURL string, revision string, stack string) (string, error)
 	FetchWorkspace(ctx context.Context, repo string, revision string, stack string) (string, error)
 	RemoveWorkspace(ctx context.Context, path string) error
 }
@@ -46,7 +50,11 @@ func NewManagerWith(cfg *config.Config, logger log.Logger, runner process.Runner
 	}
 }
 
-func (m *manager) ProvisionWorkspace(ctx context.Context, repo string, revision string, stack string) (string, error) {
+func (m *manager) ProvisionWorkspace(ctx context.Context, repo string, cloneURL string, revision string, stack string) (string, error) {
+	cloneTarget, err := parseSSHCloneURL(cloneURL)
+	if err != nil {
+		return "", err
+	}
 	if m.sshKeyPath == "" {
 		return "", fmt.Errorf("AGENT_SCM_SSH_KEY_PATH is not configured; SSH is required to clone private repositories")
 	}
@@ -113,7 +121,7 @@ func (m *manager) ProvisionWorkspace(ctx context.Context, repo string, revision 
 		}
 	}()
 
-	ok, err = m.cloneRepo(ctx, repo, revision, repoDirPath)
+	ok, err = m.cloneRepo(ctx, repo, cloneTarget, revision, repoDirPath)
 	if err != nil {
 		return "", fmt.Errorf("failed to clone repository %s at revision %s: %w", repo, revision, err)
 	}
@@ -149,10 +157,9 @@ func (m *manager) FetchWorkspace(ctx context.Context, repo string, revision stri
 	return repoDirPath, nil
 }
 
-func (m *manager) cloneRepo(ctx context.Context, repo string, revision string, repoDirPath string) (bool, error) {
-	host := scmHost(repo)
+func (m *manager) cloneRepo(ctx context.Context, repo string, target sshCloneTarget, revision string, repoDirPath string) (bool, error) {
 	knownHostsPath := filepath.Join(repoDirPath, "known_hosts")
-	if err := m.scanHostKeys(ctx, host, knownHostsPath); err != nil {
+	if err := m.scanHostKeys(ctx, target.host, target.port, knownHostsPath); err != nil {
 		return false, err
 	}
 
@@ -161,12 +168,11 @@ func (m *manager) cloneRepo(ctx context.Context, repo string, revision string, r
 		m.sshKeyPath,
 		knownHostsPath,
 	)
-	repoURL := fmt.Sprintf("git@github.com:%s.git", repo)
 
 	if err := m.runGit(ctx, repoDirPath, gitSSH, "init"); err != nil {
 		return false, fmt.Errorf("failed to initialize git repository: %w", err)
 	}
-	if err := m.runGit(ctx, repoDirPath, gitSSH, "remote", "add", "origin", repoURL); err != nil {
+	if err := m.runGit(ctx, repoDirPath, gitSSH, "remote", "add", "origin", target.raw); err != nil {
 		return false, fmt.Errorf("failed to add git remote: %w", err)
 	}
 	if err := m.runGit(ctx, repoDirPath, gitSSH, "fetch", "--depth", "1", "origin", revision); err != nil {
@@ -179,10 +185,14 @@ func (m *manager) cloneRepo(ctx context.Context, repo string, revision string, r
 	return true, nil
 }
 
-func (m *manager) scanHostKeys(ctx context.Context, host, path string) error {
+func (m *manager) scanHostKeys(ctx context.Context, host, port, path string) error {
+	args := []string{host}
+	if port != "" {
+		args = []string{"-p", port, host}
+	}
 	result, err := m.runner.Run(ctx, process.Command{
 		Name: "ssh-keyscan",
-		Args: []string{host},
+		Args: args,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to run ssh-keyscan for %s: %w", host, err)
@@ -272,10 +282,50 @@ func (m *manager) pruneStaleWorkspaces(root *os.Root, repo, stack, keepDirName s
 	}
 }
 
-func scmHost(repo string) string {
-	// TODO: Implement this properly. It requires a feed of the host path from the orchestrator
-	_ = repo
-	return "github.com"
+type sshCloneTarget struct {
+	raw  string
+	host string
+	port string
+}
+
+var (
+	sshCloneHost    = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+	sshCloneUser    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	scpLikeCloneURL = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)@([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?):(.+)$`)
+)
+
+func parseSSHCloneURL(raw string) (sshCloneTarget, error) {
+	if raw == "" {
+		return sshCloneTarget{}, fmt.Errorf("repository SSH clone URL is required")
+	}
+	if len(raw) > 4096 {
+		return sshCloneTarget{}, fmt.Errorf("repository SSH clone URL exceeds 4096 bytes")
+	}
+	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return sshCloneTarget{}, fmt.Errorf("repository SSH clone URL contains whitespace or control characters")
+	}
+	if match := scpLikeCloneURL.FindStringSubmatch(raw); match != nil {
+		return sshCloneTarget{raw: raw, host: match[2]}, nil
+	}
+
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "ssh" || parsed.Hostname() == "" || parsed.User == nil || parsed.User.Username() == "" || parsed.Path == "" || parsed.Path == "/" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return sshCloneTarget{}, fmt.Errorf("repository clone URL must be a valid SSH URL")
+	}
+	if _, hasPassword := parsed.User.Password(); hasPassword {
+		return sshCloneTarget{}, fmt.Errorf("repository SSH clone URL must not contain a password")
+	}
+	if !sshCloneHost.MatchString(parsed.Hostname()) || !sshCloneUser.MatchString(parsed.User.Username()) {
+		return sshCloneTarget{}, fmt.Errorf("repository SSH clone URL contains an invalid host or user")
+	}
+	port := parsed.Port()
+	if port != "" {
+		value, err := strconv.Atoi(port)
+		if err != nil || value < 1 || value > 65535 {
+			return sshCloneTarget{}, fmt.Errorf("repository SSH clone URL has an invalid port")
+		}
+	}
+	return sshCloneTarget{raw: raw, host: parsed.Hostname(), port: port}, nil
 }
 
 func (m *manager) RemoveWorkspace(ctx context.Context, path string) error {

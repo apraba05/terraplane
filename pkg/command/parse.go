@@ -8,11 +8,12 @@ import (
 
 func ParseWebhook(w *scm.Webhook) Command {
 	b := base{
-		Repo:        w.RepositorySlug,
-		PRNumber:    w.PRNumber,
-		TriggerUser: w.TriggeringUser,
-		RawComment:  w.FullCommand,
-		CommitSHA:   w.CommitSHA,
+		Repo:               w.RepositorySlug,
+		RepositoryCloneURL: w.RepositoryCloneURL,
+		PRNumber:           w.PRNumber,
+		TriggerUser:        w.TriggeringUser,
+		RawComment:         w.FullCommand,
+		CommitSHA:          w.CommitSHA,
 	}
 	switch verb(w.FullCommand) {
 	case KindPlan:

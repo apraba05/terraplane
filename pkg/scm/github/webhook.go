@@ -15,5 +15,6 @@ type issueCommentWebhook struct {
 	} `json:"comment"`
 	Repository struct {
 		FullName string `json:"full_name"`
+		SSHURL   string `json:"ssh_url"`
 	} `json:"repository"`
 }

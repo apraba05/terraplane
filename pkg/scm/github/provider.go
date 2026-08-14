@@ -119,12 +119,13 @@ func (p *provider) parseIssueCommentWebhook(r *http.Request) ([]scm.Webhook, err
 
 func (p *provider) webhookToScmWebhook(webhook issueCommentWebhook, commitSHA string) scm.Webhook {
 	return scm.Webhook{
-		RepositorySlug: webhook.Repository.FullName,
-		PRNumber:       webhook.Issue.Number,
-		FullCommand:    webhook.Comment.Body,
-		TriggeringUser: webhook.Comment.User.Login,
-		CommitSHA:      commitSHA,
-		CommentID:      int(webhook.Comment.ID),
+		RepositorySlug:     webhook.Repository.FullName,
+		RepositoryCloneURL: webhook.Repository.SSHURL,
+		PRNumber:           webhook.Issue.Number,
+		FullCommand:        webhook.Comment.Body,
+		TriggeringUser:     webhook.Comment.User.Login,
+		CommitSHA:          commitSHA,
+		CommentID:          int(webhook.Comment.ID),
 	}
 }
 

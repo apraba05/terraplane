@@ -17,8 +17,8 @@ type Command struct {
 }
 
 type base struct {
-	Repo, TriggerUser, RawComment, CommitSHA string
-	PRNumber                                 int
+	Repo, RepositoryCloneURL, TriggerUser, RawComment, CommitSHA string
+	PRNumber                                                     int
 }
 
 type PlanCommand struct {

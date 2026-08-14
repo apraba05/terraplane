@@ -49,6 +49,7 @@ func issueCommentPayload(t *testing.T, action string, onPR bool, commentBody str
 		},
 		"repository": map[string]any{
 			"full_name": "acme/infra",
+			"ssh_url":   "git@github.example:acme/infra.git",
 		},
 	}
 	b, err := json.Marshal(payload)

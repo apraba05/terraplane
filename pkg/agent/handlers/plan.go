@@ -18,7 +18,7 @@ func (h *Handlers) handlePlan(ctx context.Context, jobID string, cmd *terraplane
 		"plan_flags", cmd.GetPlanFlags(),
 	)
 
-	workspaceDir, err := h.workspaceManager.ProvisionWorkspace(ctx, cmd.GetRepo(), cmd.GetCommitHash(), cmd.GetStackName())
+	workspaceDir, err := h.workspaceManager.ProvisionWorkspace(ctx, cmd.GetRepo(), cmd.GetRepositoryCloneUrl(), cmd.GetCommitHash(), cmd.GetStackName())
 	if err != nil {
 		h.logger.Error(
 			"Failed to provision workspace for terraplane plan",

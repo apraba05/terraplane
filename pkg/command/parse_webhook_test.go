@@ -10,10 +10,11 @@ import (
 
 func TestParseWebhook(t *testing.T) {
 	base := &scm.Webhook{
-		RepositorySlug: "org/repo",
-		PRNumber:       42,
-		TriggeringUser: "jace",
-		CommitSHA:      "abc123",
+		RepositorySlug:     "org/repo",
+		PRNumber:           42,
+		TriggeringUser:     "jace",
+		CommitSHA:          "abc123",
+		RepositoryCloneURL: "git@scm.example:org/repo.git",
 	}
 
 	t.Run("plan", func(t *testing.T) {
@@ -25,6 +26,7 @@ func TestParseWebhook(t *testing.T) {
 		require.Equal(t, 42, cmd.Plan.PRNumber)
 		require.Equal(t, "jace", cmd.Plan.TriggerUser)
 		require.Equal(t, "abc123", cmd.Plan.CommitSHA)
+		require.Equal(t, "git@scm.example:org/repo.git", cmd.Plan.RepositoryCloneURL)
 		require.Equal(t, w.FullCommand, cmd.Plan.RawComment)
 		require.Equal(t, []string{"stg-a", "stg-b", "stg-c", "stg-d"}, cmd.Plan.Stacks)
 		require.Empty(t, cmd.Plan.Environments)

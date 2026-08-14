@@ -150,12 +150,13 @@ func (s *planService) RunPlan(ctx context.Context, plan command.PlanCommand) err
 			JobId: jobID,
 			Payload: &terraplanev1.TerraformEnvelope_Plan{
 				Plan: &terraplanev1.PlanCommand{
-					Repo:       plan.Repo,
-					PrNumber:   int32(plan.PRNumber),
-					CommitHash: plan.CommitSHA,
-					PlanFlags:  plan.PlanFlags,
-					StackName:  stack.Name,
-					Dir:        stack.Dir,
+					Repo:               plan.Repo,
+					PrNumber:           int32(plan.PRNumber),
+					CommitHash:         plan.CommitSHA,
+					PlanFlags:          plan.PlanFlags,
+					StackName:          stack.Name,
+					Dir:                stack.Dir,
+					RepositoryCloneUrl: plan.RepositoryCloneURL,
 				},
 			},
 		}); err != nil {

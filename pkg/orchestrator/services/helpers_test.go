@@ -47,21 +47,23 @@ environments:
 
 func planCmd(comment string) command.PlanCommand {
 	return command.ParseWebhook(&scm.Webhook{
-		RepositorySlug: "acme/infra",
-		PRNumber:       42,
-		FullCommand:    comment,
-		TriggeringUser: "jace",
-		CommitSHA:      "abc123",
+		RepositorySlug:     "acme/infra",
+		RepositoryCloneURL: "git@scm.example:acme/infra.git",
+		PRNumber:           42,
+		FullCommand:        comment,
+		TriggeringUser:     "jace",
+		CommitSHA:          "abc123",
 	}).Plan
 }
 
 func applyCmd(comment string) command.ApplyCommand {
 	return command.ParseWebhook(&scm.Webhook{
-		RepositorySlug: "acme/infra",
-		PRNumber:       42,
-		FullCommand:    comment,
-		TriggeringUser: "jace",
-		CommitSHA:      "abc123",
+		RepositorySlug:     "acme/infra",
+		RepositoryCloneURL: "git@scm.example:acme/infra.git",
+		PRNumber:           42,
+		FullCommand:        comment,
+		TriggeringUser:     "jace",
+		CommitSHA:          "abc123",
 	}).Apply
 }
 

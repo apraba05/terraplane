@@ -40,12 +40,13 @@ func (s *HandlersSuite) newHandlers(write WriteFunc) *Handlers {
 
 func planCmd() *terraplanev1.PlanCommand {
 	return &terraplanev1.PlanCommand{
-		Repo:       "acme/infra",
-		PrNumber:   42,
-		CommitHash: "abc123",
-		StackName:  "stg",
-		Dir:        "stacks/stg",
-		PlanFlags:  "-target=module.vpc",
+		Repo:               "acme/infra",
+		PrNumber:           42,
+		CommitHash:         "abc123",
+		StackName:          "stg",
+		Dir:                "stacks/stg",
+		PlanFlags:          "-target=module.vpc",
+		RepositoryCloneUrl: "git@scm.example:acme/infra.git",
 	}
 }
 
@@ -76,7 +77,7 @@ func (s *HandlersSuite) TestHandlePlanSuccessKeepsWorkspace() {
 		return nil
 	})
 
-	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), "acme/infra", "abc123", "stg").Return("/tmp/ws", nil)
+	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), "acme/infra", "git@scm.example:acme/infra.git", "abc123", "stg").Return("/tmp/ws", nil)
 	s.tf.EXPECT().RunPlan(gomock.Any(), "/tmp/ws", "stg", "-target=module.vpc").Return("Plan: 1 to add", nil)
 	// No RemoveWorkspace on success.
 
@@ -93,7 +94,7 @@ func (s *HandlersSuite) TestHandlePlanProvisionFailureWritesErrorAndSkipsTerrafo
 		return nil
 	})
 
-	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), "acme/infra", "abc123", "stg").Return("", errors.New("clone failed"))
+	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), "acme/infra", "git@scm.example:acme/infra.git", "abc123", "stg").Return("", errors.New("clone failed"))
 
 	h.handlePlan(context.Background(), "job-1", planCmd())
 	require.False(s.T(), got.GetSuccess())
@@ -104,7 +105,7 @@ func (s *HandlersSuite) TestHandlePlanProvisionFailureWriteErrorIsLoggedNotRetur
 	h := s.newHandlers(func(context.Context, *terraplanev1.TerraformEnvelope) error {
 		return errors.New("websocket down")
 	})
-	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("", errors.New("clone failed"))
+	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("", errors.New("clone failed"))
 
 	// handlePlan has no return; must not panic and must not call terraform.
 	h.handlePlan(context.Background(), "job-1", planCmd())
@@ -117,7 +118,7 @@ func (s *HandlersSuite) TestHandlePlanTerraformFailureRemovesWorkspace() {
 		return nil
 	})
 
-	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), "acme/infra", "abc123", "stg").Return("/tmp/ws", nil)
+	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), "acme/infra", "git@scm.example:acme/infra.git", "abc123", "stg").Return("/tmp/ws", nil)
 	s.tf.EXPECT().RunPlan(gomock.Any(), "/tmp/ws", "stg", "-target=module.vpc").Return("partial", errors.New("tf failed"))
 	s.ws.EXPECT().RemoveWorkspace(gomock.Any(), "/tmp/ws").Return(nil)
 
@@ -134,7 +135,7 @@ func (s *HandlersSuite) TestHandlePlanTerraformFailureRemoveWorkspaceErrorStillW
 		return nil
 	})
 
-	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("/tmp/ws", nil)
+	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("/tmp/ws", nil)
 	s.tf.EXPECT().RunPlan(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("", errors.New("tf failed"))
 	s.ws.EXPECT().RemoveWorkspace(gomock.Any(), "/tmp/ws").Return(errors.New("rm failed"))
 
@@ -146,7 +147,7 @@ func (s *HandlersSuite) TestHandlePlanTerraformFailureWriteError() {
 	h := s.newHandlers(func(context.Context, *terraplanev1.TerraformEnvelope) error {
 		return errors.New("websocket down")
 	})
-	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("/tmp/ws", nil)
+	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("/tmp/ws", nil)
 	s.tf.EXPECT().RunPlan(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("", errors.New("tf failed"))
 	s.ws.EXPECT().RemoveWorkspace(gomock.Any(), "/tmp/ws").Return(nil)
 
@@ -158,7 +159,7 @@ func (s *HandlersSuite) TestHandlePlanSuccessWriteFailureRemovesWorkspace() {
 	h := s.newHandlers(func(context.Context, *terraplanev1.TerraformEnvelope) error {
 		return errors.New("websocket down")
 	})
-	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("/tmp/ws", nil)
+	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("/tmp/ws", nil)
 	s.tf.EXPECT().RunPlan(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("ok", nil)
 	s.ws.EXPECT().RemoveWorkspace(gomock.Any(), "/tmp/ws").Return(nil)
 
@@ -330,7 +331,7 @@ func (s *HandlersSuite) TestDispatchPlanAcksThenRunsHandler() {
 		return nil
 	})
 
-	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("/tmp/ws", nil)
+	s.ws.EXPECT().ProvisionWorkspace(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return("/tmp/ws", nil)
 	s.tf.EXPECT().RunPlan(gomock.Any(), "/tmp/ws", "stg", gomock.Any()).Return("ok", nil)
 
 	err := h.Dispatch(context.Background(), &terraplanev1.TerraformEnvelope{

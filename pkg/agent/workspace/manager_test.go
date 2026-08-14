@@ -71,7 +71,7 @@ func (s *WorkspaceSuite) cfg() *config.Config {
 
 func (s *WorkspaceSuite) TestProvisionMissingSSHKeyConfig() {
 	m := workspace.NewManagerWith(&config.Config{AgentWorkDir: s.workDir}, log.Noop(), &fakeRunner{})
-	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "abc", "stg")
+	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "git@example.com:acme/infra.git", "abc", "stg")
 	require.Error(s.T(), err)
 	require.Contains(s.T(), err.Error(), "AGENT_SCM_SSH_KEY_PATH")
 }
@@ -81,14 +81,14 @@ func (s *WorkspaceSuite) TestProvisionMissingSSHKeyFile() {
 		AgentSCMSSHKeyPath: filepath.Join(s.T().TempDir(), "missing"),
 		AgentWorkDir:       s.workDir,
 	}, log.Noop(), &fakeRunner{})
-	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "abc", "stg")
+	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "git@example.com:acme/infra.git", "abc", "stg")
 	require.Error(s.T(), err)
 	require.Contains(s.T(), err.Error(), "SSH key not found")
 }
 
 func (s *WorkspaceSuite) TestProvisionMissingWorkDir() {
 	m := workspace.NewManagerWith(&config.Config{AgentSCMSSHKeyPath: s.sshKey}, log.Noop(), &fakeRunner{})
-	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "abc", "stg")
+	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "git@example.com:acme/infra.git", "abc", "stg")
 	require.Error(s.T(), err)
 	require.Contains(s.T(), err.Error(), "AGENT_WORK_DIR")
 }
@@ -97,7 +97,7 @@ func (s *WorkspaceSuite) TestProvisionClonesAndReturnsPath() {
 	runner := successfulCloneRunner(s.T())
 	m := workspace.NewManagerWith(s.cfg(), log.Noop(), runner)
 
-	path, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "abc123", "stg")
+	path, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "git@github.com:acme/infra.git", "abc123", "stg")
 	require.NoError(s.T(), err)
 	require.DirExists(s.T(), path)
 	require.FileExists(s.T(), filepath.Join(path, "terraplane.yaml"))
@@ -120,15 +120,77 @@ func (s *WorkspaceSuite) TestProvisionClonesAndReturnsPath() {
 	}, gitCmds)
 }
 
+// TestProvisionUsesProviderSuppliedCloneURL proves the workspace manager derives
+// the ssh-keyscan host and git remote from the caller-supplied SSH clone URL
+// rather than assuming github.com, so non-GitHub SCM providers work unmodified.
+func (s *WorkspaceSuite) TestProvisionUsesProviderSuppliedCloneURL() {
+	runner := successfulCloneRunner(s.T())
+	m := workspace.NewManagerWith(s.cfg(), log.Noop(), runner)
+
+	const cloneURL = "git@git.example.com:acme/infra.git"
+	path, err := m.ProvisionWorkspace(context.Background(), "acme/infra", cloneURL, "abc123", "stg")
+	require.NoError(s.T(), err)
+	require.DirExists(s.T(), path)
+
+	var keyscanHosts []string
+	var gitCmds []string
+	for _, c := range runner.calls {
+		switch c.Name {
+		case "ssh-keyscan":
+			keyscanHosts = append(keyscanHosts, c.Args...)
+		case "git":
+			gitCmds = append(gitCmds, strings.Join(c.Args, " "))
+		}
+	}
+	require.Equal(s.T(), []string{"git.example.com"}, keyscanHosts)
+	require.Equal(s.T(), []string{
+		"init",
+		"remote add origin " + cloneURL,
+		"fetch --depth 1 origin abc123",
+		"checkout abc123",
+	}, gitCmds)
+}
+
+func (s *WorkspaceSuite) TestProvisionRejectsMissingCloneURL() {
+	runner := &fakeRunner{}
+	m := workspace.NewManagerWith(s.cfg(), log.Noop(), runner)
+
+	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "", "abc123", "stg")
+	require.Error(s.T(), err)
+	require.Contains(s.T(), err.Error(), "clone URL")
+	require.Empty(s.T(), runner.calls, "must not invoke ssh-keyscan/git for a missing clone URL")
+}
+
+func (s *WorkspaceSuite) TestProvisionRejectsMalformedCloneURL() {
+	cases := []string{
+		"not-a-clone-url",
+		"https://github.com/acme/infra.git",
+		"git@git.example.com:acme/infra.git\nrm -rf /",
+		"-oProxyCommand=evil git@git.example.com:acme/infra.git",
+		"-oProxyCommand=evil@git.example.com:acme/infra.git",
+		"ssh://git@-f/owner/repo.git",
+		"git@:acme/infra.git",
+		"git@git.example.com:" + strings.Repeat("a", 4097),
+	}
+	for _, cloneURL := range cases {
+		runner := &fakeRunner{}
+		m := workspace.NewManagerWith(s.cfg(), log.Noop(), runner)
+
+		_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", cloneURL, "abc123", "stg")
+		require.Errorf(s.T(), err, "expected error for malformed clone URL of length %d", len(cloneURL))
+		require.Emptyf(s.T(), runner.calls, "must not invoke ssh-keyscan/git for malformed clone URL of length %d", len(cloneURL))
+	}
+}
+
 func (s *WorkspaceSuite) TestProvisionReusesReadyWorkspace() {
 	runner := successfulCloneRunner(s.T())
 	m := workspace.NewManagerWith(s.cfg(), log.Noop(), runner)
 
-	path, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "abc123", "stg")
+	path, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "git@example.com:acme/infra.git", "abc123", "stg")
 	require.NoError(s.T(), err)
 	callsAfterFirst := len(runner.calls)
 
-	path2, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "abc123", "stg")
+	path2, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "git@example.com:acme/infra.git", "abc123", "stg")
 	require.NoError(s.T(), err)
 	require.Equal(s.T(), path, path2)
 	require.Equal(s.T(), callsAfterFirst, len(runner.calls), "ready workspace must not re-clone")
@@ -142,7 +204,7 @@ func (s *WorkspaceSuite) TestProvisionReplacesIncompleteWorkspace() {
 
 	runner := successfulCloneRunner(s.T())
 	m := workspace.NewManagerWith(s.cfg(), log.Noop(), runner)
-	path, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "abc123", "stg")
+	path, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "git@example.com:acme/infra.git", "abc123", "stg")
 	require.NoError(s.T(), err)
 	require.Equal(s.T(), incomplete, path)
 	require.FileExists(s.T(), filepath.Join(path, "terraplane.yaml"))
@@ -158,7 +220,7 @@ func (s *WorkspaceSuite) TestProvisionPrunesStaleRevisions() {
 	require.NoError(s.T(), os.MkdirAll(otherStack, 0o755))
 
 	m := workspace.NewManagerWith(s.cfg(), log.Noop(), successfulCloneRunner(s.T()))
-	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "abc123", "stg")
+	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "git@example.com:acme/infra.git", "abc123", "stg")
 	require.NoError(s.T(), err)
 
 	require.NoDirExists(s.T(), stale)
@@ -177,7 +239,7 @@ func (s *WorkspaceSuite) TestProvisionCleansUpOnCloneFailure() {
 	}}
 	m := workspace.NewManagerWith(s.cfg(), log.Noop(), runner)
 
-	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "abc123", "stg")
+	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "git@example.com:acme/infra.git", "abc123", "stg")
 	require.Error(s.T(), err)
 	require.Contains(s.T(), err.Error(), "failed to clone")
 
@@ -189,7 +251,7 @@ func (s *WorkspaceSuite) TestProvisionCleansUpOnCloneFailure() {
 func (s *WorkspaceSuite) TestFetchWorkspace() {
 	runner := successfulCloneRunner(s.T())
 	m := workspace.NewManagerWith(s.cfg(), log.Noop(), runner)
-	path, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "abc123", "stg")
+	path, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "git@example.com:acme/infra.git", "abc123", "stg")
 	require.NoError(s.T(), err)
 
 	got, err := m.FetchWorkspace(context.Background(), "acme/infra", "abc123", "stg")
@@ -232,7 +294,7 @@ func (s *WorkspaceSuite) TestSSHKeyscanFailure() {
 		return process.Result{ExitCode: 0}, nil
 	}}
 	m := workspace.NewManagerWith(s.cfg(), log.Noop(), runner)
-	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "abc", "stg")
+	_, err := m.ProvisionWorkspace(context.Background(), "acme/infra", "git@example.com:acme/infra.git", "abc", "stg")
 	require.Error(s.T(), err)
 	require.Contains(s.T(), err.Error(), "ssh-keyscan")
 }
